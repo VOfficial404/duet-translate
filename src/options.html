@@ -103,8 +103,8 @@
         <h2>译文外观</h2>
         <div class="box">
           <div class="preview preview-lg" id="preview">
-            <span class="orig">Reading two languages side by side slows you down in a good way. You notice structure, idioms and the small choices a translator makes.</span>
-            <font class="duet-wrapper duet-block"><font class="duet-inner">并排阅读两种语言，会让你以一种好的方式慢下来。你会注意到句子结构、习语，以及译者做出的那些细小选择。</font></font>
+            <span class="orig">Reading two languages side by side slows you down in a good way.</span>
+            <font class="duet-wrapper duet-block"><font class="duet-inner" id="previewText" dir="auto"></font></font>
           </div>
           <div class="row"><span class="text">显示</span>
             <div class="seg" role="radiogroup" aria-label="显示">
@@ -161,11 +161,12 @@
 
     <section class="page" id="sites" hidden>
       <div class="page-head"><h1>网站规则</h1><span class="saved-flag"></span></div>
-      <p class="hint" style="color: var(--muted); margin: -12px 0 16px">每行一个域名，子域名也会生效。也可以在工具栏弹窗里直接设置当前网站。</p>
+      <p class="hint" style="color: var(--muted); margin: -12px 0 16px">每行一个域名，子域名也会生效。更具体的域名优先，同一域名冲突时从不翻译优先。</p>
       <div class="group">
         <div class="box">
           <label class="field"><span>总是翻译</span><textarea data-key="alwaysSites" data-list rows="6" placeholder="news.ycombinator.com"></textarea></label>
           <label class="field"><span>从不翻译</span><textarea data-key="neverSites" data-list rows="6" placeholder="bilibili.com"></textarea></label>
+          <label class="field"><span>手动翻译</span><textarea data-key="manualSites" data-list rows="4"></textarea><span class="hint">这些网站不跟随父域名规则或全局自动翻译。</span></label>
         </div>
       </div>
     </section>
@@ -177,6 +178,15 @@
         <div class="box">
           <label class="field"><textarea data-key="customCss" rows="6" placeholder=".duet-inner { color: #555; }" aria-label="自定义 CSS"></textarea>
             <span class="hint">会注入到每个网页。译文容器是 <code>.duet-wrapper</code>，译文文字是 <code>.duet-inner</code>。</span></label>
+        </div>
+      </div>
+      <div class="group">
+        <h2>翻译缓存</h2>
+        <div class="box">
+          <div class="row"><span class="text">缓存划词翻译<span class="hint">输入框翻译始终不缓存</span></span>
+            <label class="switch"><input type="checkbox" data-key="cacheSelection" aria-label="缓存划词翻译"><span></span></label></div>
+          <label class="row"><span class="text">缓存上限（MB）</span><input type="number" min="1" max="1024" data-key="cacheMaxMB"></label>
+          <label class="row"><span class="text">保留天数</span><input type="number" min="1" max="365" data-key="cacheDays"></label>
         </div>
       </div>
       <div class="group">

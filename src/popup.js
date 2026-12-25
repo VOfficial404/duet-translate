@@ -1,29 +1,29 @@
 const $ = (id) => document.getElementById(id);
 
-// Sample translation of the preview sentence, per target language.
-const SAMPLE = {
-  'zh-CN': '并排阅读两种语言，会让你以一种好的方式慢下来。',
-  'zh-TW': '並排閱讀兩種語言，會讓你以一種好的方式慢下來。',
-  ja: '二つの言語を並べて読むと、いい意味でゆっくりになる。',
-  ko: '두 언어를 나란히 읽으면 좋은 의미로 속도가 느려진다.',
-  fr: 'Lire deux langues côte à côte vous ralentit, dans le bon sens.',
-  de: 'Zwei Sprachen nebeneinander zu lesen, bremst einen auf gute Weise.',
-  es: 'Leer dos idiomas uno al lado del otro te frena de buena manera.',
-  ru: 'Чтение двух языков бок о бок замедляет вас — в хорошем смысле.',
-};
 const HOVER_KEY = { Control: 'Ctrl', Alt: 'Alt', Shift: 'Shift' };
 
 let settings;
 let tab;
 let state = null;
 
-const send = (msg) => chrome.tabs.sendMessage(tab.id, msg).catch(() => null);
-const save = async (patch) => { settings = await DUET.saveSettings(patch); render(); };
+async function send(msg) {
+  try {
+    const reply = await DuetAPI.tabs.sendMessage(tab.id, msg);
+    return reply?.ok === true ? reply.data : reply?.ok === false ? null : reply;
+  } catch { return null; }
+}
 
-function siteRule() {
-  if (DUET.hostMatches(state.host, settings.alwaysSites)) return 'always';
-  if (DUET.hostMatches(state.host, settings.neverSites)) return 'never';
-  return 'default';
+async function save(patch) {
+  const error = $('saveError');
+  try {
+    settings = await DUET.saveSettings(patch);
+    error.hidden = true;
+    return true;
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+    return false;
+  } finally { render(); }
 }
 
 function render() {
@@ -37,7 +37,7 @@ function render() {
   preview.dataset.display = settings.displayMode;
   preview.style.setProperty('--duet-color', settings.color);
   document.documentElement.style.setProperty('--accent', settings.color);
-  $('previewText').textContent = SAMPLE[settings.targetLang] || SAMPLE['zh-CN'];
+  $('previewText').textContent = DUET.SAMPLE[settings.targetLang];
 
   const problem = DUET.engineProblem(settings);
   $('engineNotice').hidden = !problem;
@@ -57,10 +57,11 @@ function renderPage() {
     return;
   }
   $('site').textContent = state.host;
+  $('siteRow').hidden = !state.host;
   toggle.disabled = false;
   toggle.textContent = state.active ? '显示原文' : '翻译此页';
   toggle.classList.toggle('on', state.active);
-  document.querySelector(`[name=siteRule][value=${siteRule()}]`).checked = true;
+  document.querySelector(`[name=siteRule][value=${DUET.siteRule(state.host, settings)}]`).checked = true;
 
   const status = $('status');
   status.replaceChildren();
@@ -85,11 +86,20 @@ function renderPage() {
 
 async function main() {
   settings = await DUET.loadSettings();
-  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  [tab] = await DuetAPI.tabs.query({ active: true, currentWindow: true });
 
   $('targetLang').replaceChildren(...DUET.LANGUAGES.map(([code, name]) => new Option(name, code)));
-  $('engine').replaceChildren(...Object.entries(DUET.ENGINES).map(([id, e]) =>
-    new Option(DUET.engineProblem(settings, id) ? `${e.name}（未配置）` : e.name, id)));
+  function refreshEngines() {
+    $('engine').replaceChildren(...Object.entries(DUET.ENGINES).map(([id, e]) =>
+      new Option(DUET.engineProblem(settings, id) ? `${e.name}（未配置）` : e.name, id)));
+  }
+  refreshEngines();
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area !== 'local' || !changes.settings) return;
+    settings = DUET.normalizeSettings(changes.settings.newValue);
+    refreshEngines();
+    render();
+  });
   $('styles').innerHTML = DUET.STYLES.map(([value, name]) =>
     `<label title="${name}"><input type="radio" name="style" value="${value}"><span class="chip" data-duet-style="${value}"><font class="duet-block"><font class="duet-inner">${name}</font></font></span></label>`).join('');
 
@@ -100,7 +110,7 @@ async function main() {
     if (name === 'displayMode' || name === 'style') save({ [name]: value });
     if (name === 'siteRule') setSiteRule(value);
   });
-  const openOptions = (hash) => { chrome.tabs.create({ url: chrome.runtime.getURL(`src/options.html${hash}`) }); window.close(); };
+  const openOptions = (hash) => { DuetAPI.tabs.create({ url: chrome.runtime.getURL(`src/options.html${hash}`) }); window.close(); };
   $('options').addEventListener('click', () => openOptions(''));
   $('fixEngine').addEventListener('click', (e) => { e.preventDefault(); openOptions('#engine'); });
   $('toggle').addEventListener('click', async () => { state = (await send({ type: 'toggle' })) || state; renderPage(); });
@@ -112,12 +122,7 @@ async function main() {
 }
 
 async function setSiteRule(rule) {
-  const others = (list) => list.filter((h) => !DUET.hostMatches(state.host, [h]));
-  const alwaysSites = others(settings.alwaysSites);
-  const neverSites = others(settings.neverSites);
-  if (rule === 'always') alwaysSites.push(state.host);
-  if (rule === 'never') neverSites.push(state.host);
-  await save({ alwaysSites, neverSites });
+  if (!state?.host || !await save({ siteRule: { host: state.host, rule } })) return;
   if (rule === 'always' && !state.active) state = (await send({ type: 'start' })) || state;
   if (rule === 'never' && state.active) state = (await send({ type: 'stop' })) || state;
   renderPage();

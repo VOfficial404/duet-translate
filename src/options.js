@@ -44,7 +44,7 @@ function renderServicePanel() {
   const limits = `
     <label>同时发出的请求数<input type="number" min="1" max="50" data-key="${k('concurrency')}"></label>
     <label>每次请求最多段落数<input type="number" min="1" max="100" data-key="${k('batchSize')}"></label>
-    <label>每次请求最多字数<input type="number" min="200" max="20000" step="100" data-key="${k('batchChars')}"></label>`;
+    <label>每次请求最多字数<input type="number" min="200" max="20000" step="1" data-key="${k('batchChars')}"></label>`;
   const test = `
     <div class="test"><button class="btn" id="testBtn">测试</button><span class="test-result" id="testResult">用这个服务翻译一句英文，确认能用</span></div>`;
 
@@ -55,15 +55,16 @@ function renderServicePanel() {
     const presets = id === 'openai'
       ? `<div class="field"><span>服务商</span><div class="presets">${DUET.OPENAI_PRESETS.map((p, i) =>
         `<button data-preset="${i}" class="${settings.engines.openai.baseUrl === p.baseUrl ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
-        <span class="hint">点一下自动填入接口地址和推荐模型。本地 Ollama 如果返回 403，需要设置环境变量 <code>OLLAMA_ORIGINS=*</code> 后重启。</span></div>`
+        <span class="hint">每个接口单独保存密钥和模型。本地 Ollama 如果返回 403，需要设置环境变量 <code>OLLAMA_ORIGINS=*</code> 后重启。</span></div>`
       : '';
     $('#svcPanel').innerHTML = `<h3>${esc(e.name)}</h3>
       ${presets}
       <label class="field"><span>API Key</span>
-        <span class="key"><input type="password" autocomplete="off" spellcheck="false" data-key="${k('apiKey')}" placeholder="${id === 'openai' ? '本地模型可以不填' : ''}">
+        <span class="key"><input type="password" autocomplete="off" spellcheck="false" data-key="${k('apiKey')}" placeholder="${id === 'openai' ? '本地或自定义接口可不填' : ''}">
         <button class="btn" type="button" id="reveal">显示</button></span>
         <span class="hint">只保存在这台电脑的浏览器里，翻译时直接发给下面的接口地址</span></label>
-      <label class="field"><span>接口地址</span><input type="url" spellcheck="false" data-key="${k('baseUrl')}"></label>
+      <div class="field"><span>接口地址</span><span class="key"><input type="url" id="address" aria-label="接口地址" spellcheck="false" data-key="${k('baseUrl')}"><button class="btn" id="applyAddress" disabled>应用</button></span>
+        <span class="hint">使用 HTTPS 或本机 HTTP。修改后请先应用，再填写密钥和模型。</span></div>
       <label class="field"><span>模型</span><input type="text" spellcheck="false" data-key="${k('model')}"></label>
       ${test}
       <details><summary>请求设置</summary><div class="grid3">
@@ -77,16 +78,25 @@ function renderServicePanel() {
       </details>`;
   }
 
-  for (const b of $$('[data-preset]')) {
-    b.addEventListener('click', () => {
-      const p = DUET.OPENAI_PRESETS[b.dataset.preset];
-      settings.engines.openai.baseUrl = p.baseUrl;
-      settings.engines.openai.model = p.model;
-      persist();
-      renderServicePanel();
-      renderServiceList();
-      fillFields();
+  const address = $('#address');
+  if (address) {
+    const apply = $('#applyAddress');
+    address.addEventListener('input', () => {
+      address.setCustomValidity('');
+      const dirty = address.value !== settings.engines[id].baseUrl;
+      apply.disabled = !dirty;
+      $('#testBtn').disabled = dirty;
+      for (const name of ['apiKey', 'model']) {
+        const input = $('[data-key="' + k(name) + '"]');
+        input.disabled = dirty;
+        input.value = dirty ? '' : settings.engines[id][name];
+      }
     });
+    apply.addEventListener('click', () => changeAddress(id, address.value));
+    address.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') apply.click(); });
+  }
+  for (const b of $$('[data-preset]')) {
+    b.addEventListener('click', () => changeAddress(id, DUET.OPENAI_PRESETS[b.dataset.preset].baseUrl));
   }
   $('#reveal')?.addEventListener('click', (ev) => {
     const input = ev.currentTarget.previousElementSibling;
@@ -102,16 +112,26 @@ async function runTest() {
   out.className = 'test-result';
   out.textContent = '正在请求…';
   btn.disabled = true;
-  clearTimeout(saveTimer);
-  await chrome.storage.local.set({ settings });
-  const started = performance.now();
-  const res = await chrome.runtime.sendMessage({
-    type: 'translate', texts: ['Hello! This is a quick test of the translation service.'], to: settings.targetLang, noCache: true,
-  });
-  const ms = Math.round(performance.now() - started);
-  btn.disabled = false;
-  if (res?.ok) { out.className = 'test-result ok'; out.textContent = `${res.data[0]}（${ms} 毫秒）`; }
-  else { out.className = 'test-result err'; out.textContent = res?.error || '没有返回结果'; }
+  try {
+    if ($('#applyAddress') && !$('#applyAddress').disabled) throw new Error('请先应用接口地址');
+    const testSettings = DUET.normalizeSettings(settings);
+    const problem = DUET.engineProblem(testSettings);
+    if (problem) throw new Error(problem);
+    const started = performance.now();
+    const res = await DuetAPI.runtime.sendMessage({
+      type: 'translate', texts: ['Hello! This is a quick test of the translation service.'],
+      to: testSettings.targetLang, engine: testSettings.engine, noCache: true, testSettings,
+    });
+    const text = res?.ok && Array.isArray(res.data) && res.data[0];
+    if (typeof text !== 'string' || !text.trim()) throw new Error(res?.error || '没有返回有效译文');
+    out.className = 'test-result ok';
+    out.textContent = text + '（' + Math.round(performance.now() - started) + ' 毫秒）';
+  } catch (err) {
+    out.className = 'test-result err';
+    out.textContent = err.message;
+  } finally {
+    btn.disabled = !!$('#applyAddress') && !$('#applyAddress').disabled;
+  }
 }
 
 /* ---------- appearance ---------- */
@@ -126,6 +146,7 @@ function renderAppearance() {
 
 function applyPreview() {
   const preview = $('#preview');
+  $('#previewText').textContent = DUET.SAMPLE[settings.targetLang];
   preview.dataset.duetStyle = settings.style;
   preview.dataset.display = settings.displayMode;
   document.documentElement.style.setProperty('--duet-color', settings.color);
@@ -138,53 +159,97 @@ function fillFields() {
   for (const el of $$('[data-key]')) {
     // re-filling the field being typed in would move its caret
     if (el === document.activeElement && el.type !== 'radio' && el.type !== 'checkbox') continue;
+    if (el.disabled || (el.type === 'url' && !$('#applyAddress').disabled)) continue;
     const v = getPath(settings, el.dataset.key);
     if (el.type === 'checkbox') el.checked = !!v;
     else if (el.type === 'radio') el.checked = el.value === v;
-    else if (el.hasAttribute('data-list')) el.value = (v || []).join('\n');
-    else el.value = v ?? '';
+    else if (el.hasAttribute('data-list')) {
+      el.value = v.join('\n');
+      el.initialSites = v;
+    } else el.value = v ?? '';
   }
   applyPreview();
 }
 
 function readField(el) {
   if (el.type === 'checkbox') return el.checked;
-  if (el.type === 'number') return Number(el.value) || getPath(DUET.DEFAULTS, el.dataset.key);
+  if (el.type === 'number') return Number(el.value);
   if (el.hasAttribute('data-list')) return el.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
   return el.value;
 }
 
-let saveTimer = 0;
-function persist() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    await chrome.storage.local.set({ settings });
+let revision = 0;
+let pending = 0;
+async function persist(patch) {
+  const current = ++revision;
+  pending++;
+  try {
+    const saved = await DUET.saveSettings(patch);
+    if (current !== revision) return;
+    const engineChanged = settings.engine !== saved.engine ||
+      settings.engines[settings.engine].baseUrl !== saved.engines[saved.engine].baseUrl;
+    settings = saved;
+    if (engineChanged) refreshAll();
+    else { renderServiceList(); fillFields(); }
     for (const f of $$('.saved-flag')) {
       f.textContent = '已自动保存';
       f.classList.add('show');
       setTimeout(() => f.classList.remove('show'), 1500);
     }
-  }, 300);
+  } catch (err) {
+    alert(err.message);
+    const latest = await DUET.loadSettings();
+    if (current === revision) { settings = latest; refreshAll(); }
+  } finally { pending--; }
 }
 
-document.addEventListener('input', (e) => {
+function changeAddress(id, baseUrl) {
+  const patch = { engines: { [id]: { baseUrl } } };
+  try { settings = DUET.applyPatch(settings, patch); }
+  catch (err) {
+    $('#address').setCustomValidity(err.message);
+    $('#address').reportValidity();
+    return;
+  }
+  refreshAll();
+  persist(patch);
+}
+
+// Committing on change keeps unfinished addresses and partial numeric values local.
+document.addEventListener('change', (e) => {
   const el = e.target.closest?.('[data-key]');
-  if (!el || (el.type === 'radio' && !el.checked)) return;
-  if (el.type === 'number' && el.value === '') return;
+  if (!el || el.disabled || el.type === 'url' || (el.type === 'radio' && !el.checked)) return;
   const key = el.dataset.key;
-  setPath(settings, key, readField(el));
-  if (key === 'engine') renderServicePanel();
-  if (key === 'engine' || key.startsWith('engines.')) renderServiceList();
-  if (key === 'color' || key === 'engine' || key.startsWith('engines.')) fillFields();
-  applyPreview();
-  persist();
+  const patch = {};
+  setPath(patch, key, readField(el));
+  const [, id, name] = key.split('.');
+  if (name === 'apiKey' || name === 'model') patch.engines[id].expectedBaseUrl = settings.engines[id].baseUrl;
+  try { settings = DUET.applyPatch(settings, patch); }
+  catch (err) {
+    alert(err.message);
+    el.blur();
+    fillFields();
+    return;
+  }
+  if (el.hasAttribute('data-list')) {
+    const before = new Set(el.initialSites);
+    const after = new Set(settings[key]);
+    const add = [...after].filter((host) => !before.has(host));
+    const remove = [...before].filter((host) => !after.has(host));
+    el.initialSites = settings[key];
+    persist({ siteChanges: { list: key, add, remove } });
+    return;
+  }
+  if (key === 'engine') refreshAll();
+  else applyPreview();
+  persist(patch);
 });
 
 /* ---------- actions ---------- */
 
 $('#shortcuts').addEventListener('click', () => {
   const firefox = navigator.userAgent.includes('Firefox');
-  chrome.tabs.create({ url: firefox ? 'about:addons' : 'chrome://extensions/shortcuts' });
+  DuetAPI.tabs.create({ url: firefox ? 'about:addons' : 'chrome://extensions/shortcuts' });
 });
 
 $('#exportBtn').addEventListener('click', () => {
@@ -199,8 +264,11 @@ $('#importFile').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    settings = DUET.merge(DUET.DEFAULTS, JSON.parse(await file.text()));
-    await chrome.storage.local.set({ settings });
+    if (file.size > DUET.MAX_SETTINGS_BYTES) throw new Error('文件不能超过 1 MB');
+    const raw = JSON.parse(await file.text());
+    const saved = await DUET.replaceSettings(raw);
+    revision++;
+    settings = saved;
     refreshAll();
     alert('设置已导入');
   } catch (err) {
@@ -210,15 +278,17 @@ $('#importFile').addEventListener('change', async (e) => {
 });
 
 $('#clearCacheBtn').addEventListener('click', async () => {
-  const res = await chrome.runtime.sendMessage({ type: 'clearCache' });
+  const res = await DuetAPI.runtime.sendMessage({ type: 'clearCache' });
   alert(res?.ok ? '翻译缓存已清除' : `清除失败：${res?.error}`);
 });
 
 $('#resetBtn').addEventListener('click', async () => {
   if (!confirm('恢复默认设置？填写过的 API Key 也会被清除。')) return;
-  settings = structuredClone(DUET.DEFAULTS);
-  await chrome.storage.local.set({ settings });
-  refreshAll();
+  try {
+    settings = await DUET.resetSettings();
+    revision++;
+    refreshAll();
+  } catch (err) { alert(err.message); }
 });
 
 /* ---------- init ---------- */
@@ -235,4 +305,13 @@ function refreshAll() {
   renderAppearance();
   refreshAll();
   showSection();
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area !== 'local' || !changes.settings || pending) return;
+    const next = DUET.normalizeSettings(changes.settings.newValue);
+    const id = settings.engine;
+    const rebuild = id !== next.engine || JSON.stringify(settings.engines[id]) !== JSON.stringify(next.engines[id]);
+    settings = next;
+    if (rebuild) refreshAll();
+    else { renderServiceList(); fillFields(); }
+  });
 })();

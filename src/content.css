@@ -9,10 +9,6 @@ font.duet-wrapper.duet-block {
   margin: 0.15em 0 0;
 }
 
-.duet-hidden {
-  display: none !important;
-}
-
 font.duet-loading {
   display: inline-block;
   box-sizing: border-box;

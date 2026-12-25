@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Duet Translate - 双语对照网页翻译",
   "short_name": "Duet 翻译",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "开源的双语对照网页翻译扩展：段落级双语对照、悬停翻译、划词翻译、输入框翻译，支持自带 OpenAI / Claude / Gemini / DeepSeek / Ollama 等 API。",
   "icons": {
     "16": "icons/icon-16.png",
@@ -20,7 +20,15 @@
   },
   "background": {
     "service_worker": "src/background.js",
-    "scripts": ["src/defaults.js", "src/background.js"]
+    "scripts": [
+      "src/defaults.js",
+      "src/background/network.js",
+      "src/background/batch.js",
+      "src/background/engines.js",
+      "src/background/cache.js",
+      "src/background/scheduler.js",
+      "src/background.js"
+    ]
   },
   "options_ui": {
     "page": "src/options.html",
@@ -29,7 +37,16 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["src/defaults.js", "src/content.js"],
+      "js": [
+        "src/defaults.js",
+        "src/shared/languages.js",
+        "src/content/dom.js",
+        "src/content/session.js",
+        "src/content/page.js",
+        "src/content/input.js",
+        "src/content/ui.js",
+        "src/content.js"
+      ],
       "css": ["src/content.css"],
       "run_at": "document_idle"
     }
